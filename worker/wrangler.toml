@@ -18,10 +18,13 @@ binding = "AI"
 [observability]
 enabled = true
 
-# Daily journey emails (src/subscriptions.js).
-# 12:00 UTC = 07:00 in Tulum (UTC-5 year-round).
+# 1. Daily journey emails (src/subscriptions.js).
+#    12:00 UTC = 07:00 in Tulum (UTC-5 year-round).
+# 2. Direct booking housekeeping every 15 min (src/booking-cron.js):
+#    Airbnb calendar sync, expired holds, sync-health and conflict alerts.
+#    index.js matches this exact string (BOOKING_CRON).
 [triggers]
-crons = ["0 12 * * *"]
+crons = ["0 12 * * *", "*/15 * * * *"]
 
 [vars]
 SITE_URL = "https://templia.art"
@@ -30,6 +33,8 @@ EMAIL_FROM = "Aluxes of Templia <journey@templia.art>"
 # Created with: npx wrangler d1 create templia-subscriptions
 # Schema:       npx wrangler d1 migrations apply templia-subscriptions --remote
 # Secret:       npx wrangler secret put RESEND_API_KEY
+# Direct booking secrets (see BOOKING.md): STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET,
+#   AIRBNB_ICAL_URL, BOOKING_EXPORT_TOKEN, HOLD_SALT, optional NOTIFY_WEBHOOK_URL.
 [[d1_databases]]
 binding = "DB"
 database_name = "templia-subscriptions"

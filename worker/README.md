@@ -1,6 +1,7 @@
 # templia-edge worker (deployed as `templia-markdown-for-agents`)
 
-Cloudflare Worker bound to `templia.art/*`. Five jobs today:
+Cloudflare Worker bound to `templia.art/*`. Five jobs below, plus **direct booking**
+(`/api/book/*`, admin at `/visits/bookings`) — see [BOOKING.md](BOOKING.md).
 
 1. **`/api/availability`** — JSON availability window parsed from the Airbnb-synced iCal feed at `https://templia.art/availability.ics`.
 2. **`/api/tzolkin/journey`** — Tzolk'in (Maya sacred calendar) reading for an arrival/departure window. Deterministic from the anchor `2026-02-10 = 6 Kawoq`; matches `src/lib/tzolkin.ts` used by the app.
