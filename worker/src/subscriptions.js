@@ -98,7 +98,7 @@ function formatLongDate(iso, locale) {
 // Email
 // ---------------------------------------------------------------------------
 
-export async function sendEmail(env, { to, subject, html, text, unsubscribeUrl }) {
+export async function sendEmail(env, { to, subject, html, text, unsubscribeUrl, from, replyTo }) {
   const headers = unsubscribeUrl
     ? { "List-Unsubscribe": `<${unsubscribeUrl}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" }
     : undefined;
@@ -111,7 +111,15 @@ export async function sendEmail(env, { to, subject, html, text, unsubscribeUrl }
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from: env.EMAIL_FROM || "Aluxes of Templia <journey@templia.art>", to, subject, html, text, headers }),
+    body: JSON.stringify({
+      from: from || env.EMAIL_FROM || "Aluxes of Templia <journey@templia.art>",
+      to,
+      subject,
+      html,
+      text,
+      headers,
+      ...(replyTo ? { reply_to: replyTo } : {}),
+    }),
   });
   if (!res.ok) throw new Error(`Resend ${res.status}: ${await res.text()}`);
   return res.json();

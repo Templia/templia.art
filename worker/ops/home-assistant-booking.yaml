@@ -1,0 +1,37 @@
+# Optional: Home Assistant automation for direct-booking events.
+#
+# 1. Pick a long random webhook id, e.g. `openssl rand -hex 16`.
+# 2. Your HA must be reachable from the internet (Nabu Casa, or a Cloudflare
+#    Tunnel to OptiFlex). The webhook URL is then
+#      https://<your-ha-host>/api/webhook/<webhook_id>
+# 3. cd worker && npx wrangler secret put NOTIFY_WEBHOOK_URL   (paste that URL)
+#
+# The Worker POSTs JSON:
+#   { "event": "booking_confirmed" | "booking_needs_review" | "booking_released" | "booking_cancelled",
+#     "booking": { "id", "status", "check_in", "check_out", "guests", "name", "total_cents", "currency" } }
+
+alias: Templia direct booking
+mode: queued
+trigger:
+  - platform: webhook
+    webhook_id: !secret templia_booking_webhook_id
+    allowed_methods: [POST]
+    local_only: false
+action:
+  - choose:
+      - conditions: "{{ trigger.json.event == 'booking_needs_review' }}"
+        sequence:
+          - service: notify.notify
+            data:
+              title: "Templia: booking needs your decision"
+              message: >-
+                {{ trigger.json.booking.name }} · {{ trigger.json.booking.check_in }} → {{ trigger.json.booking.check_out }}.
+                Open templia.art/visits/bookings to confirm or release.
+    default:
+      - service: notify.notify
+        data:
+          title: "Templia: {{ trigger.json.event | replace('booking_', '') }}"
+          message: >-
+            {{ trigger.json.booking.name }} · {{ trigger.json.booking.check_in }} → {{ trigger.json.booking.check_out }}
+            · {{ trigger.json.booking.guests }} guests
+            · {{ '%.2f' | format(trigger.json.booking.total_cents / 100) }} {{ trigger.json.booking.currency | upper }}
