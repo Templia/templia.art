@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Show today's Templia journey image on the Samsung Frame TV (Art Mode).
+
+Runs on the Templia mini PC (Home Assistant OS). Images rendered by
+scripts/frame-images.ts are copied into GUESTS_DIR/<stay>/day-NN-YYYY-MM-DD.png;
+this picks the one for today's date, uploads it once, selects it as the Art
+Mode image, and checks the TV reports it as current. Only images this script
+uploaded are ever deleted (the previous day's), never anything else on the TV.
+
+    python3 frame_push.py                 # today (local time of the box)
+    python3 frame_push.py --date 2026-12-09
+    python3 frame_push.py --dry-run       # show what would happen
+
+Uses the pairing token Home Assistant already holds for the TV, so no new
+"Allow" prompt appears on screen.
+"""
+
+import argparse
+import datetime as dt
+import glob
+import hashlib
+import json
+import os
+import sys
+import signal
+import urllib.request
+
+from samsungtvws import SamsungTVWS
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+GUESTS_DIR = os.path.join(HERE, "guests")
+STATE_FILE = os.path.join(HERE, "state.json")
+LOG_FILE = os.path.join(HERE, "push-log.jsonl")
+CONFIG_ENTRIES = "/config/.storage/core.config_entries"
+TV_MODEL = "QN55LS03DAFXZX"
+
+
+def tv_settings():
+    with open(CONFIG_ENTRIES) as f:
+        entries = json.load(f)["data"]["entries"]
+    for e in entries:
+        if e["domain"] == "samsungtv" and e["data"].get("model") == TV_MODEL:
+            return e["data"]["host"], e["data"]["port"], e["data"].get("token")
+    raise SystemExit(f"no samsungtv config entry for {TV_MODEL}")
+
+
+def image_for(date):
+    matches = sorted(glob.glob(os.path.join(GUESTS_DIR, "*", f"day-*-{date}.png")))
+    return matches[-1] if matches else None
+
+
+def load_state():
+    try:
+        with open(STATE_FILE) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {"uploads": {}}
+
+
+def save_state(state):
+    tmp = STATE_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(state, f, indent=2)
+    os.replace(tmp, STATE_FILE)
+
+
+def log(entry):
+    entry["at_utc"] = dt.datetime.now(dt.timezone.utc).isoformat()
+    with open(LOG_FILE, "a") as f:
+        f.write(json.dumps(entry) + "\n")
+    print(json.dumps(entry))
+
+
+def power_state(host):
+    """'on' when the screen is awake; '' or 'standby' when the TV is asleep."""
+    try:
+        with urllib.request.urlopen(f"http://{host}:8001/api/v2/", timeout=5) as r:
+            return json.load(r)["device"].get("PowerState", "")
+    except Exception:
+        return "unreachable"
+
+
+def on_timeout(signum, frame):
+    # A sleeping TV accepts the connection but never answers; give up and let
+    # the next scheduled run try again.
+    log({"error": "TV did not answer in time (asleep?)"})
+    os._exit(2)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--date", default=dt.date.today().isoformat())
+    ap.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args()
+
+    path = image_for(args.date)
+    if not path:
+        print(f"no journey image for {args.date}; leaving the TV as it is")
+        return 0
+
+    state = load_state()
+    if state.get("shown") == args.date and not args.dry_run:
+        print(f"{args.date} already on the TV")
+        return 0
+
+    data = open(path, "rb").read()
+    sha = hashlib.sha256(data).hexdigest()
+    rel = os.path.relpath(path, GUESTS_DIR)
+    host, port, token = tv_settings()
+
+    if args.dry_run:
+        print(json.dumps({"date": args.date, "image": rel, "host": host, "known": rel in state["uploads"]}))
+        return 0
+
+    signal.signal(signal.SIGALRM, on_timeout)
+    signal.alarm(90)
+    tv = SamsungTVWS(host=host, port=port, token=token, timeout=30, name="Templia")
+    art = tv.art()
+    available = {a["content_id"] for a in art.available()}
+
+    known = state["uploads"].get(rel)
+    if known and known["sha256"] == sha and known["content_id"] in available:
+        content_id = known["content_id"]
+        uploaded = False
+    else:
+        content_id = art.upload(data, file_type="PNG", matte="none")
+        state["uploads"][rel] = {"content_id": content_id, "sha256": sha, "date": args.date}
+        save_state(state)
+        uploaded = True
+
+    art.select_image(content_id, show=True)
+    # Never force Art Mode: a guest may be watching TV. The selected image is
+    # what the Frame shows whenever it is (or next goes) in Art Mode.
+    current = art.get_current().get("content_id")
+    artmode = art.get_artmode()
+    ok = current == content_id
+    if ok:
+        state["shown"] = args.date
+
+    removed = []
+    if ok:
+        # Tidy up: remove this script's uploads for earlier days.
+        stale = {k: v for k, v in state["uploads"].items() if v["date"] < args.date}
+        ids = [v["content_id"] for v in stale.values() if v["content_id"] in available]
+        if ids:
+            art.delete_list(ids)
+            removed = ids
+        for k in stale:
+            del state["uploads"][k]
+        save_state(state)
+
+    log({"date": args.date, "image": rel, "content_id": content_id, "uploaded": uploaded,
+         "current": current, "art_mode": artmode, "power": power_state(host), "verified": ok, "removed": removed})
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

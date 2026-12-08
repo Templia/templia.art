@@ -47,3 +47,6 @@ guests/
 worker/.dev.vars
 worker/.wrangler/
 worker/node_modules/
+
+# Frame TV images carry guest names
+/frame/
