@@ -12,6 +12,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { parseGuestFile, guestNameSlug } from "../src/lib/parse-guest";
 import { getTzolkinDate, type DaySign } from "../src/lib/tzolkin";
+import QRCode from "qrcode";
 
 const W = 3840;
 const H = 2160;
@@ -35,6 +36,7 @@ const COPY = {
     farewell: (name: string) => `Safe travels, ${name}`,
     farewellSub: "The road goes on with you",
     footer: (name: string) => `For ${name} · Templia Art · Tulum`,
+    qr: "Your journey calendar",
     locale: "en-US",
   },
   es: {
@@ -43,6 +45,7 @@ const COPY = {
     farewell: (name: string) => `Buen viaje, ${name}`,
     farewellSub: "El camino sigue contigo",
     footer: (name: string) => `Para ${name} · Templia Art · Tulum`,
+    qr: "Tu calendario del viaje",
     locale: "es-MX",
   },
 };
@@ -55,6 +58,17 @@ function glyphSvg(sign: DaySign): string {
     .replace(/<style[\s\S]*?<\/style>/, "")
     .replace(/class="st0"/g, 'fill="currentColor"')
     .replace(/\s(id|style|x|y|xml:space|enable-background)="[^"]*"/g, "");
+}
+
+/** A QR code as an SVG of square modules, drawn in `color` on a transparent ground. */
+function qrSvg(text: string, color: string): string {
+  const { modules } = QRCode.create(text, { errorCorrectionLevel: "M" });
+  const n = modules.size;
+  const q = 2; // quiet zone, in modules; the pale panel behind it adds more
+  let d = "";
+  for (let y = 0; y < n; y++)
+    for (let x = 0; x < n; x++) if (modules.get(y, x)) d += `M${x + q} ${y + q}h1v1h-1z`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n + 2 * q} ${n + 2 * q}" shape-rendering="crispEdges"><path fill="${color}" d="${d}"/></svg>`;
 }
 
 /** The tone as a Maya bar-and-dot numeral: dots above, bars below. */
@@ -104,6 +118,7 @@ function render(args: {
   description: string;
   stay: { sign: DaySign; label: string }[];
   lang: "en" | "es";
+  url: string;
 }): string {
   const { guest, index, total, date, lang } = args;
   const t = COPY[lang];
@@ -144,7 +159,7 @@ function render(args: {
   .art { display: flex; flex-direction: column; align-items: center; justify-content: center; color: ${pal.strong}; gap: 70px; }
   .art .glyph svg { width: 1000px; height: auto; display: block; filter: drop-shadow(0 18px 30px rgba(0,0,0,0.12)); }
   .text { display: flex; flex-direction: column; justify-content: center; padding-bottom: 260px; }
-  .headline { font-size: 150px; font-weight: 500; line-height: 1.02; margin-bottom: 90px; letter-spacing: -1px; }
+  .headline { max-width: 1520px; font-size: 150px; font-weight: 500; line-height: 1.02; margin-bottom: 90px; letter-spacing: -1px; }
   .eyebrow { font-family: Inter, sans-serif; font-size: 50px; letter-spacing: 10px; text-transform: uppercase; color: ${pal.strong}; margin-bottom: 50px; }
   .kinname { font-size: ${headline ? 190 : 300}px; font-weight: 500; line-height: 0.95; letter-spacing: -2px; }
   .meaning { font-family: Inter, sans-serif; font-size: 52px; letter-spacing: 6px; text-transform: uppercase; color: ${pal.accent}; margin: 40px 0 70px; }
@@ -161,10 +176,15 @@ function render(args: {
   .kin.now .mini svg { width: 170px; }
   .kin.now span { font-weight: 500; }
   .kin.now::after { content: ""; width: 14px; height: 14px; border-radius: 50%; background: ${pal.accent}; }
+  .qr { position: absolute; right: 180px; top: 230px; display: flex; flex-direction: column; align-items: center; gap: 26px; }
+  .qr .code { width: 380px; height: 380px; padding: 18px; background: rgba(255,255,255,0.55); border-radius: 18px; }
+  .qr .code svg { width: 100%; height: 100%; display: block; }
+  .qr span { font-family: Inter, sans-serif; font-size: 30px; letter-spacing: 3px; color: ${pal.strong}; }
   .footer { position: absolute; right: 180px; top: 120px; font-family: Inter, sans-serif; font-size: 34px; letter-spacing: 6px; text-transform: uppercase; color: ${pal.strong}; opacity: 0.75; }
 </style></head>
 <body>
   <div class="footer">${esc(t.footer(guest))}</div>
+  <div class="qr"><div class="code">${qrSvg(args.url, pal.ink)}</div><span>${esc(t.qr)}</span></div>
   <div class="frame">
     <div class="art">
       <div class="tone">${toneNumeral(kin.tone.number, pal.strong)}</div>
@@ -200,13 +220,17 @@ function main() {
     return { sign: k.daySign, label: k.displayName };
   });
 
+  // ?via=frame tags visits that came from scanning the TV, like ?via=guest for the message link.
+  const url = `https://templia.art/journey/${slug}-${guestNameSlug(guest)}/?via=frame${lang === "es" ? "&lang=es" : ""}`;
+  console.log(url);
+
   const outDir = path.join(ROOT, "frame", `${slug}-${guestNameSlug(guest)}`, lang);
   fs.mkdirSync(outDir, { recursive: true });
 
   days.forEach((day, i) => {
     const name = `day-${String(i + 1).padStart(2, "0")}-${day.date}`;
     const htmlPath = path.join(outDir, `${name}.html`);
-    fs.writeFileSync(htmlPath, render({ guest, index: i, total: days.length, date: dates[i], title: day.title, description: day.description, stay, lang }));
+    fs.writeFileSync(htmlPath, render({ guest, index: i, total: days.length, date: dates[i], title: day.title, description: day.description, stay, lang, url }));
     if (htmlOnly) return;
     const shot = () => execFileSync(CHROME, [
       ...(CHROME === SHELL ? [] : ["--headless=new"]), "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1",

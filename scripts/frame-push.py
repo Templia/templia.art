@@ -124,6 +124,9 @@ def main():
         uploaded = False
     else:
         content_id = art.upload(data, file_type="PNG", matte="none")
+        if known and known["content_id"] in available:
+            # The image was re-rendered: drop the outdated copy we uploaded earlier.
+            art.delete_list([known["content_id"]])
         state["uploads"][rel] = {"content_id": content_id, "sha256": sha, "date": args.date}
         save_state(state)
         uploaded = True
