@@ -3,9 +3,10 @@
 
 Runs on the Templia mini PC (Home Assistant OS). Images rendered by
 scripts/frame-images.ts are copied into GUESTS_DIR/<stay>/day-NN-YYYY-MM-DD.png;
-this picks the one for today's date, uploads it once, selects it as the Art
-Mode image, and checks the TV reports it as current. Only images this script
-uploaded are ever deleted (the previous day's), never anything else on the TV.
+this picks the one for today's date (between stays, general/templia-tulum.png),
+uploads it once, selects it as the Art Mode image, and checks the TV reports it
+as current. Only guest images this script uploaded are ever deleted (earlier
+days'), never the general image and never anything else on the TV.
 
     python3 frame_push.py                 # today (local time of the box)
     python3 frame_push.py --date 2026-12-09
@@ -23,12 +24,16 @@ import json
 import os
 import sys
 import signal
+import threading
+import time
 import urllib.request
 
 from samsungtvws import SamsungTVWS
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GUESTS_DIR = os.path.join(HERE, "guests")
+# Between stays the TV shows this Templia / Tulum image (frame-images.ts --general).
+GENERAL_IMAGE = os.path.join(HERE, "general", "templia-tulum.png")
 STATE_FILE = os.path.join(HERE, "state.json")
 LOG_FILE = os.path.join(HERE, "push-log.jsonl")
 CONFIG_ENTRIES = "/config/.storage/core.config_entries"
@@ -45,8 +50,11 @@ def tv_settings():
 
 
 def image_for(date):
+    """Today's guest image, else the general one between stays."""
     matches = sorted(glob.glob(os.path.join(GUESTS_DIR, "*", f"day-*-{date}.png")))
-    return matches[-1] if matches else None
+    if matches:
+        return matches[-1]
+    return GENERAL_IMAGE if os.path.exists(GENERAL_IMAGE) else None
 
 
 def load_state():
@@ -95,7 +103,7 @@ def main():
 
     path = image_for(args.date)
     if not path:
-        print(f"no journey image for {args.date}; leaving the TV as it is")
+        print(f"no image for {args.date}; leaving the TV as it is")
         return 0
 
     state = load_state()
@@ -105,7 +113,8 @@ def main():
 
     data = open(path, "rb").read()
     sha = hashlib.sha256(data).hexdigest()
-    rel = os.path.relpath(path, GUESTS_DIR)
+    general = path == GENERAL_IMAGE
+    rel = "general/templia-tulum.png" if general else os.path.relpath(path, GUESTS_DIR)
     host, port, token = tv_settings()
 
     if args.dry_run:
@@ -127,11 +136,17 @@ def main():
         if known and known["content_id"] in available:
             # The image was re-rendered: drop the outdated copy we uploaded earlier.
             art.delete_list([known["content_id"]])
-        state["uploads"][rel] = {"content_id": content_id, "sha256": sha, "date": args.date}
+        state["uploads"][rel] = {"content_id": content_id, "sha256": sha, "date": args.date, "keep": general}
         save_state(state)
         uploaded = True
 
-    art.select_image(content_id, show=True)
+    # The TV only confirms a selection while Art Mode is on; otherwise
+    # select_image waits forever. Skip it when already current, and never wait
+    # on its reply for long: get_current below is the real check.
+    if art.get_current().get("content_id") != content_id:
+        threading.Thread(target=art.select_image, args=(content_id,), kwargs={"show": True}, daemon=True).start()
+        time.sleep(8)
+        art = SamsungTVWS(host=host, port=port, token=token, timeout=30, name="Templia").art()
     # Never force Art Mode: a guest may be watching TV. The selected image is
     # what the Frame shows whenever it is (or next goes) in Art Mode.
     current = art.get_current().get("content_id")
@@ -142,8 +157,9 @@ def main():
 
     removed = []
     if ok:
-        # Tidy up: remove this script's uploads for earlier days.
-        stale = {k: v for k, v in state["uploads"].items() if v["date"] < args.date}
+        # Tidy up: remove this script's guest images for earlier days. The
+        # general image stays on the TV for the next gap between stays.
+        stale = {k: v for k, v in state["uploads"].items() if not v.get("keep") and v["date"] < args.date}
         ids = [v["content_id"] for v in stale.values() if v["content_id"] in available]
         if ids:
             art.delete_list(ids)

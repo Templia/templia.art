@@ -6,12 +6,13 @@
 //   npx tsx scripts/frame-images.ts 2026-12-09          # guests/2026-12-09.md
 //   npx tsx scripts/frame-images.ts 2026-12-09 --lang es
 //   npx tsx scripts/frame-images.ts 2026-12-09 --html   # HTML only, no PNGs
+//   npx tsx scripts/frame-images.ts --general           # between-stays image
 
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { parseGuestFile, guestNameSlug } from "../src/lib/parse-guest";
-import { getTzolkinDate, type DaySign } from "../src/lib/tzolkin";
+import { getTzolkinDate, DAY_SIGNS, type DaySign } from "../src/lib/tzolkin";
 import QRCode from "qrcode";
 
 const W = 3840;
@@ -204,13 +205,87 @@ function render(args: {
 </body></html>`;
 }
 
+/** Shown between stays: the house, Tulum, and the 20 day signs, with a QR code to the site. */
+function renderGeneral(lang: "en" | "es"): string {
+  const pal = PALETTES.North;
+  const t = lang === "es"
+    ? { eyebrow: "Tulum · Quintana Roo · México", head: "Un lugar guiado por el calendario maya",
+        body: "Cada huésped de Templia Art recibe un viaje trazado sobre los 260 días del Tzolk'in sagrado: un signo, un sentido, para cada día de su estancia.",
+        qr: "Descubre Templia" }
+    : { eyebrow: "Tulum · Quintana Roo · Mexico", head: "A stay guided by the Maya calendar",
+        body: "Every guest at Templia Art receives a journey mapped to the 260 days of the sacred Tzolk'in: one day sign, one meaning, for each day of the stay.",
+        qr: "Discover Templia" };
+  const photo = "file://" + path.join(ROOT, "public/assets/images/image006.jpg");
+  const logo = fs.readFileSync(path.join(ROOT, "public/assets/images/logo.svg"), "utf8")
+    .replace(/<\?xml[^>]*\?>/, "").replace(/fill="#3A3A3A"/g, `fill="${pal.ink}"`);
+  const signs = DAY_SIGNS.map((d) => `<div class="sign">${glyphSvg(d)}</div>`).join("");
+  const url = `https://templia.art/?via=frame${lang === "es" ? "&lang=es" : ""}`;
+  return `<!doctype html>
+<html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&family=Inter:wght@400;500&display=block" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: ${W}px; height: ${H}px; overflow: hidden; }
+  body { background: ${pal.bg}; color: ${pal.ink}; font-family: "Cormorant Garamond", Georgia, serif; position: relative; }
+  body::before { content: ""; position: absolute; inset: 0;
+    background: radial-gradient(ellipse at 70% 40%, rgba(255,255,255,0.22), transparent 60%),
+                radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,0.12) 100%); }
+  .photo { position: absolute; left: 0; top: 0; bottom: 0; width: 1700px;
+    background: url("${photo}") center 40% / cover; }
+  .photo::after { content: ""; position: absolute; inset: 0; box-shadow: inset -30px 0 60px rgba(0,0,0,0.08); }
+  .text { position: absolute; left: 1960px; right: 220px; top: 0; bottom: 520px; display: flex; flex-direction: column; justify-content: center; }
+  .logo svg { width: 1100px; height: auto; display: block; margin-bottom: 90px; }
+  .eyebrow { font-family: Inter, sans-serif; font-size: 46px; letter-spacing: 10px; text-transform: uppercase; color: ${pal.strong}; margin-bottom: 60px; }
+  .head { font-size: 128px; font-weight: 500; line-height: 1.04; letter-spacing: -1px; margin-bottom: 60px; }
+  .rule { width: 220px; height: 3px; background: ${pal.accent}; margin-bottom: 60px; }
+  .body { font-size: 62px; line-height: 1.32; max-width: 1450px; color: ${pal.strong}; }
+  .signs { position: absolute; left: 1960px; right: 220px; bottom: 150px; display: grid; grid-template-columns: repeat(10, 1fr); row-gap: 40px; color: ${pal.strong}; opacity: 0.7; }
+  .sign svg { width: 108px; height: auto; display: block; margin: 0 auto; }
+  .qr { position: absolute; right: 220px; top: 150px; display: flex; flex-direction: column; align-items: center; gap: 26px; }
+  .qr .code { width: 360px; height: 360px; padding: 18px; background: rgba(255,255,255,0.6); border-radius: 18px; }
+  .qr .code svg { width: 100%; height: 100%; display: block; }
+  .qr span { font-family: Inter, sans-serif; font-size: 30px; letter-spacing: 3px; color: ${pal.strong}; }
+</style></head>
+<body>
+  <div class="photo"></div>
+  <div class="qr"><div class="code">${qrSvg(url, pal.ink)}</div><span>${esc(t.qr)}</span></div>
+  <div class="text">
+    <div class="logo">${logo}</div>
+    <div class="eyebrow">${esc(t.eyebrow)}</div>
+    <div class="head">${esc(t.head)}</div>
+    <div class="rule"></div>
+    <div class="body">${esc(t.body)}</div>
+  </div>
+  <div class="signs">${signs}</div>
+</body></html>`;
+}
+
+function shoot(htmlPath: string, pngPath: string) {
+  const shot = () => execFileSync(CHROME, [
+    ...(CHROME === SHELL ? [] : ["--headless=new"]), "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1",
+    `--window-size=${W},${H}`, "--virtual-time-budget=8000", "--allow-file-access-from-files",
+    `--screenshot=${pngPath}`, `file://${htmlPath}`,
+  ], { stdio: "ignore" });
+  try { shot(); } catch { shot(); }
+}
+
 function main() {
   const argv = process.argv.slice(2);
-  const file = argv.find((a) => !a.startsWith("--"));
-  if (!file) throw new Error("usage: frame-images.ts <guest file, e.g. 2026-12-09> [--lang es] [--html]");
+  const file = argv.find((a, i) => !a.startsWith("--") && argv[i - 1] !== "--lang");
+  if (!file && !argv.includes("--general")) throw new Error("usage: frame-images.ts <guest file, e.g. 2026-12-09> [--lang es] [--html]");
   const lang = (argv.includes("--lang") ? argv[argv.indexOf("--lang") + 1] : "en") as "en" | "es";
   const htmlOnly = argv.includes("--html");
+  if (argv.includes("--general")) {
+    const outDir = path.join(ROOT, "frame", "general", lang);
+    fs.mkdirSync(outDir, { recursive: true });
+    const htmlPath = path.join(outDir, "templia-tulum.html");
+    fs.writeFileSync(htmlPath, renderGeneral(lang));
+    if (!htmlOnly) { shoot(htmlPath, path.join(outDir, "templia-tulum.png")); fs.unlinkSync(htmlPath); }
+    console.log(`→ ${path.relative(ROOT, outDir)}`);
+    return;
+  }
 
+  if (!file) return;
   const { slug, journey } = parseGuestFile(file.endsWith(".md") ? file : `${file}.md`);
   const guest = journey.guestName ?? "Guest";
   const days = lang === "es" && journey.es ? journey.es.days : journey.days;
