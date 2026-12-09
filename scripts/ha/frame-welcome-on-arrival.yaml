@@ -1,12 +1,12 @@
 # Templia Home Assistant (Tulum): wake the Frame TV when a new guest's phone joins the Wi-Fi.
-#
-# Install: Settings -> Automations & scenes -> Create automation -> ⋮ -> Edit in YAML,
-# paste everything below this comment block, Save.
+# Installed via the HA API as automation id frame_tv_welcome_on_arrival
+# (entity automation.frame_tv_welcome_guest_on_arrival).
 #
 # How it fits with frame_push.py (cron on the same box, every 5 min 07-22):
-#   frame_push.py has already set today's image (the guest's Day 1 welcome) as the
-#   Frame's Art Mode artwork. This automation only wakes the screen: a KEY_POWER
-#   press brings a sleeping Frame straight up in Art Mode, showing that image.
+#   frame_push.py sets today's image as the Frame's Art Mode artwork and publishes what it
+#   set as sensor.frame_tv_image (date, kind guest/general, day, verified). This automation
+#   only wakes the screen: a KEY_POWER press brings a sleeping Frame straight up in Art
+#   Mode, showing that image.
 #
 # Trigger: the eero integration creates a new device_tracker entity the first time an
 #   unknown device joins (wireless clients use the "exclude" filter, so new ones are
@@ -14,10 +14,12 @@
 # Conditions: today is a check-in day on the Airbnb calendar (an event that started
 #   today), after 12:00; the TV is off (KEY_POWER toggles, so never send it to a TV that
 #   is already on); and it has not already run today (once per arrival).
+# Action: wake the TV only if the guest's Day 1 welcome image for today is confirmed on
+#   the TV; otherwise leave the TV alone and raise a notification.
 alias: Frame TV - welcome guest on arrival
 description: >-
   When a new device joins the eero Wi-Fi on a check-in day, wake the Frame TV into
-  Art Mode so the guest's welcome image is showing.
+  Art Mode so the guest's welcome image is showing (only if that image is ready).
 mode: single
 max_exceeded: silent
 triggers:
@@ -44,8 +46,29 @@ conditions:
       {% set last = this.attributes.last_triggered %}
       {{ last is none or as_local(last).date() != now().date() }}
 actions:
-  - action: remote.send_command
-    target:
-      entity_id: remote.55_the_frame
-    data:
-      command: KEY_POWER
+  - if:
+      - condition: template
+        value_template: >-
+          {% set s = 'sensor.frame_tv_image' %}
+          {{ state_attr(s, 'date') == now().date().isoformat()
+             and state_attr(s, 'kind') == 'guest'
+             and state_attr(s, 'day') == 1
+             and state_attr(s, 'verified') == true }}
+    then:
+      - action: remote.send_command
+        target:
+          entity_id: remote.55_the_frame
+        data:
+          command: KEY_POWER
+    else:
+      - action: persistent_notification.create
+        data:
+          notification_id: frame_tv_welcome
+          title: Frame TV - guest arrived, no welcome image
+          message: >-
+            A new device ({{ trigger.event.data.entity_id }}) joined the Wi-Fi on a check-in
+            day, but the Frame is not set to today's Day 1 welcome image
+            (now: {{ states('sensor.frame_tv_image') }},
+            date {{ state_attr('sensor.frame_tv_image', 'date') }},
+            confirmed {{ state_attr('sensor.frame_tv_image', 'verified') }}).
+            The TV was left off.

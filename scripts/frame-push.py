@@ -38,6 +38,10 @@ STATE_FILE = os.path.join(HERE, "state.json")
 LOG_FILE = os.path.join(HERE, "push-log.jsonl")
 CONFIG_ENTRIES = "/config/.storage/core.config_entries"
 TV_MODEL = "QN55LS03DAFXZX"
+# Long-lived token for the Templia Home Assistant (created by the owner, mode 600).
+HA_TOKEN_FILE = os.path.join(HERE, "ha_token")
+HA_URLS = ("http://homeassistant:8123", "http://localhost:8123")
+HA_SENSOR = "sensor.frame_tv_image"
 
 
 def tv_settings():
@@ -79,6 +83,43 @@ def log(entry):
     print(json.dumps(entry))
 
 
+def report_to_ha(date, rel, verified):
+    """Publish what the Frame is set to show as sensor.frame_tv_image, so Home
+    Assistant can check the right image is ready before waking the TV.
+
+    kind is "guest" or "general"; day is the stay's day number (1 = welcome).
+    Best effort: a missing token or an unreachable HA never fails the push.
+    """
+    try:
+        token = open(HA_TOKEN_FILE).read().strip()
+    except OSError:
+        return
+    general = rel is None or rel.startswith("general/")
+    name = os.path.basename(rel or "")
+    day = int(name.split("-")[1]) if name.startswith("day-") else None
+    body = json.dumps({
+        "state": "general" if general else f"{rel.split('/')[0]} day {day}",
+        "attributes": {
+            "friendly_name": "Frame TV image",
+            "icon": "mdi:image-frame",
+            "date": date,
+            "kind": "none" if rel is None else ("general" if general else "guest"),
+            "stay": None if general else rel.split("/")[0],
+            "day": day,
+            "image": rel,
+            "verified": verified,
+        },
+    }).encode()
+    for base in HA_URLS:
+        req = urllib.request.Request(f"{base}/api/states/{HA_SENSOR}", data=body, method="POST",
+                                     headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+        try:
+            urllib.request.urlopen(req, timeout=5).read()
+            return
+        except Exception:
+            continue
+
+
 def power_state(host):
     """'on' when the screen is awake; '' or 'standby' when the TV is asleep."""
     try:
@@ -92,7 +133,12 @@ def on_timeout(signum, frame):
     # A sleeping TV accepts the connection but never answers; give up and let
     # the next scheduled run try again.
     log({"error": "TV did not answer in time (asleep?)"})
+    if PENDING:
+        report_to_ha(*PENDING, verified=False)
     os._exit(2)
+
+
+PENDING = None  # (date, rel) being pushed, for on_timeout
 
 
 def main():
@@ -101,26 +147,32 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
+    global PENDING
     path = image_for(args.date)
     if not path:
         print(f"no image for {args.date}; leaving the TV as it is")
+        if not args.dry_run:
+            report_to_ha(args.date, None, False)
         return 0
 
+    general = path == GENERAL_IMAGE
+    rel = "general/templia-tulum.png" if general else os.path.relpath(path, GUESTS_DIR)
     state = load_state()
     if state.get("shown") == args.date and not args.dry_run:
         print(f"{args.date} already on the TV")
+        # Re-publish every run so the sensor survives a Home Assistant restart.
+        report_to_ha(args.date, state.get("shown_image", rel), True)
         return 0
 
     data = open(path, "rb").read()
     sha = hashlib.sha256(data).hexdigest()
-    general = path == GENERAL_IMAGE
-    rel = "general/templia-tulum.png" if general else os.path.relpath(path, GUESTS_DIR)
     host, port, token = tv_settings()
 
     if args.dry_run:
         print(json.dumps({"date": args.date, "image": rel, "host": host, "known": rel in state["uploads"]}))
         return 0
 
+    PENDING = (args.date, rel)
     signal.signal(signal.SIGALRM, on_timeout)
     signal.alarm(90)
     tv = SamsungTVWS(host=host, port=port, token=token, timeout=30, name="Templia")
@@ -154,6 +206,7 @@ def main():
     ok = current == content_id
     if ok:
         state["shown"] = args.date
+        state["shown_image"] = rel
 
     removed = []
     if ok:
@@ -170,6 +223,7 @@ def main():
 
     log({"date": args.date, "image": rel, "content_id": content_id, "uploaded": uploaded,
          "current": current, "art_mode": artmode, "power": power_state(host), "verified": ok, "removed": removed})
+    report_to_ha(args.date, rel, ok)
     return 0 if ok else 1
 
 

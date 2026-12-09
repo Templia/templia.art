@@ -1,0 +1,41 @@
+# Templia Home Assistant (Tulum): on a check-in day, check at 11:00 that the incoming
+# guest's welcome image is ready on the Frame, ahead of the 12:00+ arrival window.
+# Installed via the HA API as automation id frame_tv_welcome_check.
+#
+# "Ready" means frame_push.py has confirmed today's Day 1 guest image on the TV
+# (sensor.frame_tv_image: date today, kind guest, day 1, verified). If not - no images
+# rendered for this booking, images not copied to the mini PC, or the TV never answered -
+# it raises a notification so there is time to fix it before the guest arrives.
+alias: Frame TV - check welcome image on check-in day
+description: >-
+  At 11:00 on an Airbnb check-in day, warn if the guest's Day 1 welcome image is not
+  confirmed on the Frame TV.
+mode: single
+triggers:
+  - trigger: time
+    at: "11:00:00"
+conditions:
+  - condition: template
+    value_template: >-
+      {% set cal = 'calendar.https_www_airbnb_com_calendar_ical_1278239214378902121_ics_s_9cc466173fe0f7cd4b33df5aa8478b65_locale_es_419' %}
+      {{ is_state(cal, 'on')
+         and (state_attr(cal, 'start_time') or '')[:10] == now().date().isoformat() }}
+  - condition: template
+    value_template: >-
+      {% set s = 'sensor.frame_tv_image' %}
+      {{ not (state_attr(s, 'date') == now().date().isoformat()
+              and state_attr(s, 'kind') == 'guest'
+              and state_attr(s, 'day') == 1
+              and state_attr(s, 'verified') == true) }}
+actions:
+  - action: persistent_notification.create
+    data:
+      notification_id: frame_tv_welcome_check
+      title: Frame TV - no welcome image for today's check-in
+      message: >-
+        A guest checks in today, but the Frame is not set to their Day 1 welcome image
+        (now: {{ states('sensor.frame_tv_image') }},
+        date {{ state_attr('sensor.frame_tv_image', 'date') }},
+        confirmed {{ state_attr('sensor.frame_tv_image', 'verified') }}).
+        Render the stay with frame-images.ts and copy it to
+        /config/templia_art/frame/guests/ on the mini PC.
