@@ -1,0 +1,51 @@
+# Templia Home Assistant (Tulum): wake the Frame TV when a new guest's phone joins the Wi-Fi.
+#
+# Install: Settings -> Automations & scenes -> Create automation -> ⋮ -> Edit in YAML,
+# paste everything below this comment block, Save.
+#
+# How it fits with frame_push.py (cron on the same box, every 5 min 07-22):
+#   frame_push.py has already set today's image (the guest's Day 1 welcome) as the
+#   Frame's Art Mode artwork. This automation only wakes the screen: a KEY_POWER
+#   press brings a sleeping Frame straight up in Art Mode, showing that image.
+#
+# Trigger: the eero integration creates a new device_tracker entity the first time an
+#   unknown device joins (wireless clients use the "exclude" filter, so new ones are
+#   picked up automatically). A guest's phone is almost always new to the network.
+# Conditions: today is a check-in day on the Airbnb calendar (an event that started
+#   today), after 12:00; the TV is off (KEY_POWER toggles, so never send it to a TV that
+#   is already on); and it has not already run today (once per arrival).
+alias: Frame TV - welcome guest on arrival
+description: >-
+  When a new device joins the eero Wi-Fi on a check-in day, wake the Frame TV into
+  Art Mode so the guest's welcome image is showing.
+mode: single
+max_exceeded: silent
+triggers:
+  - trigger: event
+    event_type: entity_registry_updated
+    event_data:
+      action: create
+conditions:
+  - condition: template
+    value_template: >-
+      {{ trigger.event.data.entity_id.startswith('device_tracker.templiakab_') }}
+  - condition: time
+    after: "12:00:00"
+  - condition: template
+    value_template: >-
+      {% set cal = 'calendar.https_www_airbnb_com_calendar_ical_1278239214378902121_ics_s_9cc466173fe0f7cd4b33df5aa8478b65_locale_es_419' %}
+      {{ is_state(cal, 'on')
+         and (state_attr(cal, 'start_time') or '')[:10] == now().date().isoformat() }}
+  - condition: state
+    entity_id: media_player.55_the_frame_2
+    state: "off"
+  - condition: template
+    value_template: >-
+      {% set last = this.attributes.last_triggered %}
+      {{ last is none or as_local(last).date() != now().date() }}
+actions:
+  - action: remote.send_command
+    target:
+      entity_id: remote.55_the_frame
+    data:
+      command: KEY_POWER
