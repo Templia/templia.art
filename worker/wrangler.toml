@@ -14,6 +14,12 @@ zone_name = "templia.art"
 [ai]
 binding = "AI"
 
+# Availability feed for /api/availability and the MCP check_availability tool.
+# The Worker that serves templia.art/availability.ics.
+[[services]]
+binding = "AVAILABILITY_ICS"
+service = "templia-availability-ics"
+
 # Observability — free tier, helps when debugging deploys.
 [observability]
 enabled = true
