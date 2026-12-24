@@ -1,6 +1,6 @@
 // Every-15-minutes booking housekeeping (wrangler.toml cron "*/15 * * * *").
 
-import { expireHolds, loadSettings, nowIso, saveSettingValues, tulumToday } from "./booking-core.js";
+import { expireHolds, forgetBirthdays, loadSettings, nowIso, saveSettingValues, tulumToday } from "./booking-core.js";
 import { checkSyncHealth, isAirbnbReservation, syncAirbnb } from "./booking-sync.js";
 import { sweepUnfinishedCheckouts } from "./booking-api.js";
 import { notifyOwnerConflict } from "./booking-emails.js";
@@ -36,6 +36,7 @@ export async function runBookingCron(env, now = new Date()) {
     ["sync health", () => checkSyncHealth(env, now)],
     ["unfinished checkouts", () => sweepUnfinishedCheckouts(env, now)],
     ["conflict alerts", () => alertConflicts(env, now)],
+    ["forget birthdays", () => forgetBirthdays(env, now)],
   ];
   for (const [name, fn] of steps) {
     try {

@@ -22,7 +22,7 @@ export default function PrivacyPage() {
           </h1>
 
           <p className="text-sm text-foreground/40 text-center mb-12">
-            Last updated: November 2026
+            Last updated: December 2026
           </p>
 
           <div className="mayan-divider w-24 mx-auto mb-16" />
@@ -62,7 +62,8 @@ export default function PrivacyPage() {
                   </li>
                   <li>
                     <strong>Pre-booking:</strong> If you share your birth date
-                    with us before your stay (via email or messaging), we use it
+                    with us before your stay (when you book on this website, or
+                    via email or messaging), we use it
                     solely to generate your personalized Tzolkin journey page. We
                     store this information only for the duration of your stay and
                     delete it within 30 days after checkout unless you request
@@ -87,8 +88,15 @@ export default function PrivacyPage() {
                 <ul className="list-disc list-inside space-y-2 pl-2">
                   <li>
                     <strong>Booking information:</strong> Name, email address,
-                    phone number, and travel dates provided through Airbnb or
-                    direct communication.
+                    phone number, number of guests, and travel dates provided
+                    through Airbnb, our booking page, or direct communication,
+                    plus any notes you add.
+                  </li>
+                  <li>
+                    <strong>Payment information:</strong> When you book on this
+                    website, you enter your card details on Stripe&apos;s
+                    checkout page. We never see or store your card number; we
+                    keep the amount and a payment reference.
                   </li>
                   <li>
                     <strong>Birth date:</strong> Optionally provided for Tzolkin
@@ -137,6 +145,20 @@ export default function PrivacyPage() {
                     .
                   </li>
                   <li>
+                    <strong>Stripe:</strong> Payments for bookings made on this
+                    website are processed by Stripe, which receives your email
+                    address, booking dates, and payment details, subject to{" "}
+                    <a
+                      href="https://stripe.com/privacy"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-gold/60 hover:text-gold transition-colors underline"
+                    >
+                      Stripe&apos;s privacy policy
+                    </a>
+                    .
+                  </li>
+                  <li>
                     <strong>WhatsApp:</strong> Messages sent via WhatsApp are
                     subject to{" "}
                     <a
@@ -150,9 +172,9 @@ export default function PrivacyPage() {
                     .
                   </li>
                   <li>
-                    <strong>Resend:</strong> Daily journey emails are delivered
-                    through Resend, which processes your email address to send
-                    them.
+                    <strong>Resend:</strong> Booking and daily journey emails are
+                    delivered through Resend, which processes your email address
+                    and the contents of those emails to send them.
                   </li>
                   <li>
                     <strong>Cloudflare:</strong> Our website is served through

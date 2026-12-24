@@ -428,6 +428,22 @@ try {
     assert.equal(log.split("Possible double booking").length, before, "alert is sent once, not every 15 minutes");
   });
 
+  await test("birth dates are deleted a week after checkout, or when a booking falls through", async () => {
+    const day = (n) => new Date(Date.now() + n * 86400e3).toISOString().slice(0, 10);
+    const row = (id, status, checkOut, updated) =>
+      `('${id}','${status}','${day(-60)}','${checkOut}',2,'T','t@example.com','1990-05-01','en','usd',1,'{}','${updated}','${updated}')`;
+    d1(`INSERT INTO bookings (id,status,check_in,check_out,guests,name,email,birthday,locale,currency,total_cents,quote_json,created_at,updated_at) VALUES ${[
+      row("BD-OLD", "confirmed", day(-9), day(-60)),
+      row("BD-RECENT", "confirmed", day(-3), day(-60)),
+      row("BD-CANCELLED", "cancelled", day(20), day(-2)),
+    ].join(",")}`);
+    await cron();
+    const rows = d1("SELECT id, birthday FROM bookings WHERE id LIKE 'BD-%' ORDER BY id");
+    assert.deepEqual(rows.map((r) => [r.id, r.birthday]), [["BD-CANCELLED", null], ["BD-OLD", null], ["BD-RECENT", "1990-05-01"]]);
+    d1("DELETE FROM bookings WHERE id LIKE 'BD-%'");
+    assert.ok(!log.includes("1990-05-01"), "birth dates must not be emailed or logged");
+  });
+
   await test("admin page renders and escapes", async () => {
     advance(2);
     await api("/api/book/checkout", { method: "POST", body: { checkIn: "2027-08-01", checkOut: "2027-08-05", ...guest({ name: "<script>x</script>", email: "xss@example.com" }) } });

@@ -12,14 +12,16 @@
 #   chmod 600 ~/.templia-backup.env
 #   crontab -e   →   15 3 * * * ~/services/templia.art/worker/ops/backup-d1.sh >> ~/templia-backup.log 2>&1
 #
-# The dump contains guest names, emails and phone numbers: keep DEST private.
+# The dump contains guest names, emails, phone numbers and birth dates: keep DEST private.
 set -euo pipefail
 
 ENV_FILE="${ENV_FILE:-$HOME/.templia-backup.env}"
 [ -f "$ENV_FILE" ] && set -a && . "$ENV_FILE" && set +a
 : "${CLOUDFLARE_API_TOKEN:?set CLOUDFLARE_API_TOKEN in $ENV_FILE}"
 DEST="${DEST:-$HOME/backups/templia-d1}"
-KEEP_DAYS="${KEEP_DAYS:-90}"
+# Max 20: dumps contain birth dates, which the Privacy page says are deleted
+# within 30 days of checkout (see BIRTHDAY_KEEP_DAYS in src/booking-core.js).
+KEEP_DAYS="${KEEP_DAYS:-20}"
 
 cd "$(dirname "$0")/.."
 mkdir -p "$DEST"

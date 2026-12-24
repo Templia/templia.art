@@ -93,7 +93,8 @@ Do steps 1–8 with Stripe **test** keys first, make a test booking with card
 
 - **New booking** → you get an email (and an HA notification if set up). Tell Mango
   Properties and create the guest's journey page as usual (`guests/*.md`); the
-  booking email includes the guest's birthday for the nawal.
+  admin page shows the guest's birthday for the nawal until 7 days after checkout,
+  when it is deleted (the Privacy page promises 30 days; backups are kept 20).
 - **"Action needed" email** → open the admin page, check Airbnb, press *Confirm & charge*
   or *Release*.
 - **Cancelling** → admin › Upcoming › *Cancel / refund*: enter the refund your policy

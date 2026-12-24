@@ -364,6 +364,20 @@ export async function expireHolds(env, now = new Date()) {
   ).bind(stamp, stamp).run();
 }
 
+// The Privacy page promises birth dates are gone within 30 days of checkout.
+// Database backups keep a copy for up to 21 days more (ops/backup-d1.sh), so
+// 7 days here keeps the whole trail under 30. Change them together.
+export const BIRTHDAY_KEEP_DAYS = 7;
+
+/** Forget birth dates a week after checkout, or a day after a booking falls through. */
+export async function forgetBirthdays(env, now = new Date()) {
+  return env.DB.prepare(
+    `UPDATE bookings SET birthday = NULL
+     WHERE birthday IS NOT NULL
+       AND (check_out <= ? OR (status IN ('released','cancelled') AND updated_at <= ?))`,
+  ).bind(addDaysIso(tulumToday(now), -BIRTHDAY_KEEP_DAYS), nowIso(new Date(now.getTime() - 86400e3))).run();
+}
+
 /**
  * Atomically create a hold — the INSERT only happens if nothing overlaps.
  * Returns true when the hold was created.

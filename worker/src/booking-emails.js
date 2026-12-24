@@ -171,7 +171,8 @@ function bookingSummary(b) {
     `${b.name} · ${b.guests} guest${b.guests === 1 ? "" : "s"} · ${b.email}${b.phone ? ` · ${b.phone}` : ""}`,
     `${longDate(b.check_in)} → ${longDate(b.check_out)} (${nights} nights)`,
     `Total ${formatMoney(quote.totalCents, quote.currency)} · code ${b.id}`,
-    b.birthday ? `Birthday (for the journey nawal): ${b.birthday}` : null,
+    // Not the date itself: an inbox copy would outlive our 30-day deletion promise.
+    b.birthday ? "Birthday given for the journey nawal: see the bookings admin page (deleted 7 days after checkout)." : null,
     b.notes ? `Notes: ${b.notes}` : null,
   ].filter(Boolean);
 }
