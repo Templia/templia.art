@@ -1,6 +1,7 @@
 // Templia edge Worker
 //
-// Routes all requests to templia.art/*. Two jobs right now:
+// Routes all requests to templia.art/*. Direct booking lives in booking-*.js
+// (see BOOKING.md). The original two jobs:
 //
 //   1. /api/availability  — JSON availability window parsed from the
 //      iCal feed at https://templia.art/availability.ics.
@@ -20,6 +21,19 @@ import { handleSubscribe, handleUnsubscribe, sendDailyEmails } from "./subscript
 import { journeySlugFor, recordJourneyVisit } from "./visits.js";
 import { sendOwnerSummary } from "./owner-summary.js";
 import { handleVisitsPage } from "./visits-page.js";
+import { parseIcalEvents } from "./ical.js";
+import { eachNight, loadDirectBusy } from "./booking-core.js";
+import {
+  handleBookCalendar,
+  handleBookCheckout,
+  handleBookQuote,
+  handleBookRelease,
+  handleBookStatus,
+  handleStripeWebhook,
+} from "./booking-api.js";
+import { handleExportFeed } from "./booking-sync.js";
+import { handleBookingAdmin } from "./booking-admin.js";
+import { runBookingCron } from "./booking-cron.js";
 
 // ---------------------------------------------------------------------------
 // Shared helpers
@@ -82,16 +96,6 @@ function parseIsoDate(str) {
   return date;
 }
 
-/** YYYYMMDD (iCal DATE) -> Date at UTC midnight, or null if invalid. */
-function parseIcalDate(str) {
-  if (typeof str !== "string") return null;
-  const m = str.match(/^(\d{4})(\d{2})(\d{2})/);
-  if (!m) return null;
-  const [, y, mo, d] = m;
-  const date = new Date(Date.UTC(Number(y), Number(mo) - 1, Number(d)));
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
 /** UTC Date -> YYYY-MM-DD. */
 function formatIsoDate(date) {
   return date.toISOString().slice(0, 10);
@@ -106,63 +110,6 @@ function addDays(date, n) {
   const copy = new Date(date.getTime());
   copy.setUTCDate(copy.getUTCDate() + n);
   return copy;
-}
-
-// ---------------------------------------------------------------------------
-// Minimal iCal parser — just enough for Airbnb/Google VEVENT blocks.
-// We handle line unfolding (RFC 5545 §3.1) and DTSTART/DTEND/SUMMARY/UID.
-// ---------------------------------------------------------------------------
-
-function unfoldIcalLines(text) {
-  // RFC 5545: a line starting with SP or HTAB is a continuation of the previous.
-  const raw = text.replace(/\r\n/g, "\n").split("\n");
-  const lines = [];
-  for (const line of raw) {
-    if ((line.startsWith(" ") || line.startsWith("\t")) && lines.length > 0) {
-      lines[lines.length - 1] += line.slice(1);
-    } else {
-      lines.push(line);
-    }
-  }
-  return lines;
-}
-
-/**
- * Parse VEVENT blocks out of an iCal document and return
- * { start, end, summary, uid } entries. `end` is exclusive.
- * Only all-day (DATE) values are supported — that's what Airbnb sends.
- */
-function parseIcalEvents(icsText) {
-  const events = [];
-  const lines = unfoldIcalLines(icsText);
-  let current = null;
-  for (const line of lines) {
-    if (line === "BEGIN:VEVENT") {
-      current = {};
-      continue;
-    }
-    if (line === "END:VEVENT") {
-      if (current && current.start && current.end) {
-        events.push(current);
-      }
-      current = null;
-      continue;
-    }
-    if (!current) continue;
-
-    // Split `NAME;PARAM=VAL:VALUE` into name, params, value.
-    const colonIdx = line.indexOf(":");
-    if (colonIdx === -1) continue;
-    const left = line.slice(0, colonIdx);
-    const value = line.slice(colonIdx + 1);
-    const [name] = left.split(";");
-
-    if (name === "DTSTART") current.start = parseIcalDate(value);
-    else if (name === "DTEND") current.end = parseIcalDate(value);
-    else if (name === "SUMMARY") current.summary = value;
-    else if (name === "UID") current.uid = value;
-  }
-  return events;
 }
 
 // ---------------------------------------------------------------------------
@@ -239,7 +186,24 @@ async function handleAvailability(request, env, ctx) {
     return errorResponse("upstream_fetch_failed", String(err).slice(0, 200), 502);
   }
 
-  const allEvents = parseIcalEvents(icsText);
+  // Direct bookings and owner blocks live in our own database. If it can't be
+  // read we don't know the dates are free, so don't say they are.
+  let direct;
+  try {
+    direct = await loadDirectBusy(env, formatIsoDate(from), formatIsoDate(to));
+  } catch (err) {
+    console.error("availability: direct bookings unreadable:", err);
+    return errorResponse("bookings_unavailable", "Direct bookings could not be checked.", 502);
+  }
+
+  const icsEvents = parseIcalEvents(icsText);
+  const allEvents = [
+    ...icsEvents,
+    ...direct
+      .map((d) => ({ start: parseIsoDate(d.start), end: parseIsoDate(d.end), summary: "Not available" }))
+      // Airbnb repeats our dates back once it has imported them; list them once.
+      .filter((d) => !icsEvents.some((e) => e.start <= d.start && e.end >= d.end)),
+  ];
 
   // Keep only events that overlap the requested window.
   const overlapping = allEvents.filter(
@@ -261,7 +225,8 @@ async function handleAvailability(request, env, ctx) {
     .sort((a, b) => (a.start < b.start ? -1 : 1));
 
   const nights = daysBetween(from, to);
-  const blockedNights = blockedRanges.reduce((sum, r) => sum + r.nights, 0);
+  // Count nights, not ranges: two ranges can partly overlap.
+  const blockedNights = new Set(blockedRanges.flatMap((r) => eachNight(r.start, r.end))).size;
   const meetsMinNights = nights >= MIN_NIGHTS;
   const fullyOpen = blockedNights === 0;
 
@@ -738,7 +703,7 @@ const MCP_TOOLS = [
     name: "check_availability",
     title: "Check availability",
     description:
-      "Check whether Templia is available for a stay window. Returns whether the window is bookable, the minimum-nights requirement (3), any blocked ranges inside the window, and the booking URL. Source is the Airbnb-synced iCal feed; calendar lag is possible — always confirm on the booking page before committing.",
+      "Check whether Templia is available for a stay window. Returns whether the window is bookable, the minimum-nights requirement (3), any blocked ranges inside the window, and the booking URL. Combines the Airbnb-synced calendar with stays booked directly; calendar lag is possible — always confirm on the booking page before committing.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1067,11 +1032,29 @@ function route(request) {
   if (pathname === "/api/unsubscribe" || pathname === "/api/unsubscribe/") {
     return handleUnsubscribe;
   }
+  if (pathname === "/visits/bookings" || pathname === "/visits/bookings/") {
+    return handleBookingAdmin;
+  }
   if (pathname === "/visits" || pathname === "/visits/") {
     return handleVisitsPage;
   }
+  // Direct booking (booking-api.js, booking-sync.js)
+  if (pathname.startsWith("/api/book/")) {
+    const sub = pathname.replace(/\/+$/, "");
+    if (sub === "/api/book/calendar") return handleBookCalendar;
+    if (sub === "/api/book/quote") return handleBookQuote;
+    if (sub === "/api/book/checkout") return handleBookCheckout;
+    if (sub === "/api/book/release") return handleBookRelease;
+    if (sub === "/api/book/status") return handleBookStatus;
+    if (sub === "/api/book/stripe-webhook") return handleStripeWebhook;
+    if (sub.startsWith("/api/book/calendar/") && sub.endsWith(".ics")) return handleExportFeed;
+    return () => new Response(JSON.stringify({ error: "not_found" }), { status: 404, headers: { "Content-Type": "application/json" } });
+  }
   return handleMarkdownOrPassthrough;
 }
+
+// Must match the second entry of [triggers] crons in wrangler.toml.
+const BOOKING_CRON = "*/15 * * * *";
 
 export default {
   async fetch(request, env, ctx) {
@@ -1088,6 +1071,11 @@ export default {
   },
   async scheduled(event, env, ctx) {
     const now = new Date(event.scheduledTime);
+    // Direct booking housekeeping: Airbnb sync, expired holds, alerts.
+    if (event.cron === BOOKING_CRON) {
+      ctx.waitUntil(runBookingCron(env, now));
+      return;
+    }
     ctx.waitUntil(sendDailyEmails(env, now));
     ctx.waitUntil(
       sendOwnerSummary(env, now).catch((err) =>

@@ -1,0 +1,5 @@
+# Local stand-in for the templia-availability-ics Worker, so the
+# AVAILABILITY_ICS service binding works in `wrangler dev`. Never deployed.
+name = "templia-availability-ics"
+main = "index.js"
+compatibility_date = "2026-04-17"

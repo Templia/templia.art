@@ -45,7 +45,14 @@ globalThis.fetch = async (input) => {
 let icsResponse = () =>
   new Response(FIXTURE_ICAL, { headers: { "Content-Type": "text/calendar" } });
 const icsRequests = [];
+// Direct bookings (D1): just enough of the API for loadBusy().
+let directBookings = async () => [];
 const env = {
+  DB: {
+    prepare: (sql) => ({
+      bind: () => ({ all: async () => ({ results: /FROM bookings/.test(sql) ? await directBookings() : [] }) }),
+    }),
+  },
   AVAILABILITY_ICS: {
     fetch: async (input) => {
       icsRequests.push(typeof input === "string" ? input : input.url);
@@ -263,6 +270,19 @@ console.log("\n=== /api/availability reads the templia-availability-ics Worker =
   const bad = await plainFetch(api);
   check("non-iCal feed → 502, not open dates", bad.status === 502 && bad.json?.available === undefined, bad.json);
   icsResponse = good;
+
+  directBookings = async () => [{ id: "TPL-1", status: "confirmed", start: "2026-06-14", end: "2026-06-16" }];
+  const both = await plainFetch(api);
+  check("direct stay is listed without its booking code",
+    both.json?.blockedRanges?.length === 2 && !both.body.includes("TPL-1"), both.json);
+  check("overlapping nights counted once", both.json?.reason === "4 of 4 night(s) are blocked", both.json?.reason);
+  directBookings = async () => [{ id: "TPL-1", status: "confirmed", start: "2026-06-11", end: "2026-06-14" }];
+  check("stay Airbnb already shows is listed once", (await plainFetch(api)).json?.blockedRanges?.length === 1);
+  directBookings = async () => { throw new Error("D1_ERROR: no such table: bookings"); };
+  check("works before the bookings migration", (await plainFetch(api)).status === 200);
+  directBookings = async () => { throw new Error("D1_ERROR: timeout"); };
+  check("unreadable bookings → 502", (await plainFetch(api)).status === 502);
+  directBookings = async () => [];
 }
 
 console.log("\n=== tools/call with invalid dates → isError ===");
