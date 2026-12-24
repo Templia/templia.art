@@ -11,8 +11,8 @@
 //
 // The `templia.art/availability.ics` route is bound to a separate Worker
 // (templia-availability-ics) and wins over our `templia.art/*` route because
-// Cloudflare picks the more-specific route first — so we can safely fetch
-// that URL from here without recursing into this Worker.
+// Cloudflare picks the more-specific route first. We read the feed from that
+// Worker through a service binding, so every agent gets the same calendar.
 //
 // New endpoints get a new `handle*` function plus a branch in `route()`.
 
@@ -26,14 +26,10 @@ import { handleVisitsPage } from "./visits-page.js";
 // ---------------------------------------------------------------------------
 
 const BOOKING_URL = "https://stay.templia.art";
-// We fetch Google Calendar directly rather than templia.art/availability.ics.
-// Cloudflare's same-zone subrequest behavior bypasses the Worker layer when
-// a Worker fetches a URL on its own zone, so hitting /availability.ics from
-// here goes straight to GitHub Pages (404) instead of the
-// templia-availability-ics proxy Worker. Going direct to Google Calendar is
-// one hop shorter and the proxy itself adds nothing we need here.
-const AVAILABILITY_SOURCE_URL =
-  "https://calendar.google.com/calendar/ical/39oluc8fr5h07hvedpnfvob2krdgfoen%40import.calendar.google.com/public/basic.ics";
+// Availability comes from the templia-availability-ics Worker through the
+// AVAILABILITY_ICS service binding (wrangler.toml). A plain fetch() of this URL
+// would not work: same-zone subrequests skip other Workers and go straight to
+// GitHub Pages (404).
 const AVAILABILITY_PUBLIC_URL = "https://templia.art/availability.ics";
 const MIN_NIGHTS = 3;
 const MAX_WINDOW_DAYS = 365;
@@ -215,14 +211,11 @@ async function handleAvailability(request, env, ctx) {
     );
   }
 
-  // Fetch the canonical iCal feed. We go through templia.art's own
-  // availability.ics, which is proxied from Google Calendar (which in turn
-  // mirrors Airbnb). Use Cloudflare's cache to keep origin load down.
+  // Read the canonical iCal feed from the templia-availability-ics Worker.
   let icsText;
   let feedFetchedAt;
   try {
-    const icsResponse = await fetch(AVAILABILITY_SOURCE_URL, {
-      cf: { cacheTtl: 300, cacheEverything: true },
+    const icsResponse = await env.AVAILABILITY_ICS.fetch(AVAILABILITY_PUBLIC_URL, {
       headers: { Accept: "text/calendar" },
     });
     if (!icsResponse.ok) {
@@ -233,6 +226,14 @@ async function handleAvailability(request, env, ctx) {
       );
     }
     icsText = await icsResponse.text();
+    // Anything but a calendar would parse as zero events, i.e. "all open".
+    if (!icsText.includes("BEGIN:VCALENDAR")) {
+      return errorResponse(
+        "upstream_invalid",
+        "availability.ics did not return an iCal feed.",
+        502,
+      );
+    }
     feedFetchedAt = new Date().toISOString();
   } catch (err) {
     return errorResponse("upstream_fetch_failed", String(err).slice(0, 200), 502);
@@ -279,9 +280,6 @@ async function handleAvailability(request, env, ctx) {
     blockedRanges,
     bookingUrl: BOOKING_URL,
     source: {
-      // Public-facing source URL (canonical for external callers).
-      // We fetch Google Calendar directly internally, but agents should
-      // point consumers at templia.art/availability.ics.
       url: AVAILABILITY_PUBLIC_URL,
       fetchedAt: feedFetchedAt,
     },
@@ -814,12 +812,13 @@ function rpcResult(id, result) {
   return { jsonrpc: "2.0", id, result };
 }
 
-async function callToolCheckAvailability(args) {
+async function callToolCheckAvailability(args, env) {
   const url = new URL("https://templia.art/api/availability");
   if (args?.from) url.searchParams.set("from", args.from);
   if (args?.to) url.searchParams.set("to", args.to);
   const res = await handleAvailability(
     new Request(url.toString(), { method: "GET" }),
+    env,
   );
   return await res.json();
 }
@@ -847,8 +846,8 @@ async function callToolGetTzolkinReading(args) {
   return await res.json();
 }
 
-async function dispatchToolCall(name, args) {
-  if (name === "check_availability") return callToolCheckAvailability(args);
+async function dispatchToolCall(name, args, env) {
+  if (name === "check_availability") return callToolCheckAvailability(args, env);
   if (name === "get_property_info") return callToolGetPropertyInfo();
   if (name === "get_tzolkin_reading") return callToolGetTzolkinReading(args);
   const err = new Error(`Unknown tool: ${name}`);
@@ -868,7 +867,7 @@ function toolResultFromData(data) {
   };
 }
 
-async function handleMcpRpc(message) {
+async function handleMcpRpc(message, env) {
   if (!message || message.jsonrpc !== "2.0" || typeof message.method !== "string") {
     return rpcError(message?.id ?? null, -32600, "Invalid Request");
   }
@@ -904,7 +903,7 @@ async function handleMcpRpc(message) {
       const toolArgs = params?.arguments ?? {};
       if (!toolName) return rpcError(id, -32602, "Invalid params: missing 'name'");
       try {
-        const data = await dispatchToolCall(toolName, toolArgs);
+        const data = await dispatchToolCall(toolName, toolArgs, env);
         return rpcResult(id, toolResultFromData(data));
       } catch (e) {
         if (e && e.code === "tool_not_found") {
@@ -933,7 +932,7 @@ async function handleMcpRpc(message) {
   }
 }
 
-async function handleMcp(request) {
+async function handleMcp(request, env) {
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: mcpCors() });
   }
@@ -969,7 +968,7 @@ async function handleMcp(request) {
     );
   }
 
-  const response = await handleMcpRpc(body);
+  const response = await handleMcpRpc(body, env);
 
   if (response === null) {
     // Notification — spec says return 202 Accepted with empty body.

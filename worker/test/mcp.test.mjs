@@ -10,8 +10,8 @@ import fs from "node:fs";
 import path from "node:path";
 import url from "node:url";
 
-// Stub globalThis.fetch for property.json upstream calls. The availability
-// handler also uses fetch() for the iCal feed; stub that too.
+// Stub globalThis.fetch for property.json upstream calls. The iCal feed comes
+// from the AVAILABILITY_ICS service binding, stubbed in `env` below.
 const FIXTURE_PROPERTY = {
   name: "Templia",
   location: "Tulum, Mexico",
@@ -39,13 +39,19 @@ globalThis.fetch = async (input) => {
       headers: { "Content-Type": "application/json" },
     });
   }
-  if (u.includes(".ics") || u.includes("calendar.google.com")) {
-    return new Response(FIXTURE_ICAL, {
-      status: 200,
-      headers: { "Content-Type": "text/calendar" },
-    });
-  }
   throw new Error(`Unexpected upstream fetch: ${u}`);
+};
+
+let icsResponse = () =>
+  new Response(FIXTURE_ICAL, { headers: { "Content-Type": "text/calendar" } });
+const icsRequests = [];
+const env = {
+  AVAILABILITY_ICS: {
+    fetch: async (input) => {
+      icsRequests.push(typeof input === "string" ? input : input.url);
+      return icsResponse();
+    },
+  },
 };
 
 // Import the Worker module. Its default export is { fetch: async (req, env, ctx) }.
@@ -63,7 +69,7 @@ async function mcpCall(body, extraHeaders = {}) {
     },
     body: JSON.stringify(body),
   });
-  const res = await worker.fetch(req, {}, { waitUntil: () => {}, passThroughOnException: () => {} });
+  const res = await worker.fetch(req, env, { waitUntil: () => {}, passThroughOnException: () => {} });
   const text = await res.text();
   let json = null;
   try {
@@ -74,7 +80,7 @@ async function mcpCall(body, extraHeaders = {}) {
 
 async function plainFetch(url, init = {}) {
   const req = new Request(url, init);
-  const res = await worker.fetch(req, {}, { waitUntil: () => {}, passThroughOnException: () => {} });
+  const res = await worker.fetch(req, env, { waitUntil: () => {}, passThroughOnException: () => {} });
   const text = await res.text();
   let json = null;
   try { json = text ? JSON.parse(text) : null; } catch {}
@@ -240,6 +246,25 @@ console.log("\n=== tools/call → check_availability (overlapping block) ===");
   check("blockedRanges non-empty", Array.isArray(sc?.blockedRanges) && sc.blockedRanges.length > 0);
 }
 
+console.log("\n=== /api/availability reads the templia-availability-ics Worker ===");
+{
+  const api = "https://templia.art/api/availability?from=2026-06-12&to=2026-06-16";
+  icsRequests.length = 0;
+  const ok = await plainFetch(api);
+  check("status 200", ok.status === 200);
+  check("blocked dates reported", ok.json?.available === false);
+  check("asked the binding for availability.ics",
+    icsRequests.length === 1 && icsRequests[0] === "https://templia.art/availability.ics", icsRequests);
+
+  const good = icsResponse;
+  icsResponse = () => new Response("down", { status: 503 });
+  check("feed error → 502", (await plainFetch(api)).status === 502);
+  icsResponse = () => new Response("<html>not a calendar</html>");
+  const bad = await plainFetch(api);
+  check("non-iCal feed → 502, not open dates", bad.status === 502 && bad.json?.available === undefined, bad.json);
+  icsResponse = good;
+}
+
 console.log("\n=== tools/call with invalid dates → isError ===");
 {
   const r = await mcpCall({
@@ -315,7 +340,7 @@ console.log("\n=== parse error ===");
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: "not valid json",
   });
-  const res = await worker.fetch(req, {}, { waitUntil: () => {}, passThroughOnException: () => {} });
+  const res = await worker.fetch(req, env, { waitUntil: () => {}, passThroughOnException: () => {} });
   const json = await res.json();
   check("status 400", res.status === 400);
   check("error.code -32700", json?.error?.code === -32700);
