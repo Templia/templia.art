@@ -9,12 +9,12 @@ Cloudflare Worker bound to `templia.art/*`. Five jobs below, plus **direct booki
 4. **`/mcp` + `/.well-known/mcp-server-card`** — Model Context Protocol server (Streamable HTTP, stateless, protocol version `2025-11-25`). Three tools wrap the APIs above: `check_availability`, `get_property_info`, `get_tzolkin_reading`. The card is also served at the legacy SEP-1649 path `/.well-known/mcp/server-card.json` so current discovery scanners find it.
 5. **Markdown for Agents** — when a client sends `Accept: text/markdown`, the Worker intercepts, fetches the HTML version from origin, converts it with Workers AI's `toMarkdown()` utility, and returns `Content-Type: text/markdown; charset=utf-8` plus `x-markdown-tokens` and `Vary: Accept`. Reproduces the native [Markdown for Agents](https://developers.cloudflare.com/fundamentals/reference/markdown-for-agents/) feature on the Free plan.
 
-All other requests pass through unchanged. The `templia.art/availability.ics` route is owned by a separate Worker (`templia-availability-ics`) that proxies Google Calendar — Cloudflare picks the more-specific route first, so we can safely fetch that URL from here without recursing.
+All other requests pass through unchanged. The `templia.art/availability.ics` route is owned by a separate Worker (`templia-availability-ics`) that proxies Google Calendar — Cloudflare picks the more-specific route first. This Worker reads the feed from it through the `AVAILABILITY_ICS` service binding, because a plain `fetch()` of a same-zone URL skips other Workers and hits GitHub Pages.
 
 ## Files
 
 - `src/index.js` — Worker source (router + handlers).
-- `wrangler.toml` — route binding (`templia.art/*`), AI binding, compatibility date.
+- `wrangler.toml` — route binding (`templia.art/*`), AI binding, `AVAILABILITY_ICS` service binding, compatibility date.
 - `package.json` — pulls in `wrangler` for deploys.
 
 ## One-time setup
@@ -199,7 +199,8 @@ x-markdown-tokens: <number>
 - `to` must be strictly after `from`. Window capped at 365 days.
 - Blocked ranges are clipped to the requested window; `end` is exclusive (matches iCal).
 - Minimum stay is enforced (`minNights = 3`); sub-3-night windows return `available: false` with a reason.
-- Upstream iCal is fetched with `cacheTtl: 300` (5 minutes at Cloudflare's edge) to keep origin load down.
+- The iCal feed comes from the `templia-availability-ics` Worker (service binding). Upstream caching is up to that Worker; our JSON response is sent with `max-age=300`.
+- If that Worker fails or returns something that isn't iCal, the API answers `502` rather than reporting the dates as open.
 
 ### `/api/tzolkin/journey`
 
