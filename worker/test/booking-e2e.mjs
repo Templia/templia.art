@@ -204,7 +204,7 @@ const vars = {
 };
 const wrangler = spawn(
   "npx",
-  ["wrangler", "dev", "--local", "--port", String(WORKER), ...Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${v}`])],
+  ["wrangler", "dev", "-c", "wrangler.toml", "-c", "test/availability-stub/wrangler.toml", "--local", "--port", String(WORKER), ...Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${v}`])],
   // Keep the Worker's calls to the local stub off any HTTP(S) proxy.
   { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, NO_PROXY: "localhost,127.0.0.1", no_proxy: "localhost,127.0.0.1", HTTP_PROXY: "", HTTPS_PROXY: "", http_proxy: "", https_proxy: "" } },
 );
@@ -288,6 +288,17 @@ try {
     assert.equal(again.status, 200);
     assert.ok(await waitForLog("Your Templia stay is confirmed"), "guest email (dry run) should be logged");
     assert.ok(await waitForLog("New direct booking"), "owner email (dry run) should be logged");
+  });
+
+  await test("agents see a confirmed direct stay before Airbnb imports it", async () => {
+    const r = await api("/api/availability?from=2026-12-09&to=2026-12-15");
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(r.data.available, false);
+    assert.deepEqual(r.data.blockedRanges, [{ start: "2026-12-10", end: "2026-12-14", nights: 4, summary: "Not available" }]);
+    const airbnbDates = await api("/api/availability?from=2026-12-18&to=2026-12-21");
+    assert.equal(airbnbDates.data.blockedRanges[0].summary, "Reserved");
+    const open = await api("/api/availability?from=2026-12-14&to=2026-12-18");
+    assert.equal(open.data.available, true, "checkout day is free for the next guest");
   });
 
   await test("bad webhook signature is rejected", async () => {
@@ -388,6 +399,8 @@ try {
     assert.equal(b.msg, "Dates blocked.", b.err);
     const cal = await api("/api/book/calendar?from=2027-07-01&to=2027-07-31");
     assert.deepEqual(cal.data.unavailable[0], { start: "2027-07-01", end: "2027-07-10" });
+    const agents = await api("/api/availability?from=2027-07-08&to=2027-07-12");
+    assert.equal(agents.data.reason, "2 of 4 night(s) are blocked");
     const feed = await (await fetch(`${BASE}/api/book/calendar/exporttoken123.ics`)).text();
     assert.ok(feed.includes("DTSTART;VALUE=DATE:20270701"));
 

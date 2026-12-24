@@ -22,6 +22,7 @@ import { journeySlugFor, recordJourneyVisit } from "./visits.js";
 import { sendOwnerSummary } from "./owner-summary.js";
 import { handleVisitsPage } from "./visits-page.js";
 import { parseIcalEvents } from "./ical.js";
+import { eachNight, loadDirectBusy } from "./booking-core.js";
 import {
   handleBookCalendar,
   handleBookCheckout,
@@ -185,7 +186,24 @@ async function handleAvailability(request, env, ctx) {
     return errorResponse("upstream_fetch_failed", String(err).slice(0, 200), 502);
   }
 
-  const allEvents = parseIcalEvents(icsText);
+  // Direct bookings and owner blocks live in our own database. If it can't be
+  // read we don't know the dates are free, so don't say they are.
+  let direct;
+  try {
+    direct = await loadDirectBusy(env, formatIsoDate(from), formatIsoDate(to));
+  } catch (err) {
+    console.error("availability: direct bookings unreadable:", err);
+    return errorResponse("bookings_unavailable", "Direct bookings could not be checked.", 502);
+  }
+
+  const icsEvents = parseIcalEvents(icsText);
+  const allEvents = [
+    ...icsEvents,
+    ...direct
+      .map((d) => ({ start: parseIsoDate(d.start), end: parseIsoDate(d.end), summary: "Not available" }))
+      // Airbnb repeats our dates back once it has imported them; list them once.
+      .filter((d) => !icsEvents.some((e) => e.start <= d.start && e.end >= d.end)),
+  ];
 
   // Keep only events that overlap the requested window.
   const overlapping = allEvents.filter(
@@ -207,7 +225,8 @@ async function handleAvailability(request, env, ctx) {
     .sort((a, b) => (a.start < b.start ? -1 : 1));
 
   const nights = daysBetween(from, to);
-  const blockedNights = blockedRanges.reduce((sum, r) => sum + r.nights, 0);
+  // Count nights, not ranges: two ranges can partly overlap.
+  const blockedNights = new Set(blockedRanges.flatMap((r) => eachNight(r.start, r.end))).size;
   const meetsMinNights = nights >= MIN_NIGHTS;
   const fullyOpen = blockedNights === 0;
 
@@ -684,7 +703,7 @@ const MCP_TOOLS = [
     name: "check_availability",
     title: "Check availability",
     description:
-      "Check whether Templia is available for a stay window. Returns whether the window is bookable, the minimum-nights requirement (3), any blocked ranges inside the window, and the booking URL. Source is the Airbnb-synced iCal feed; calendar lag is possible — always confirm on the booking page before committing.",
+      "Check whether Templia is available for a stay window. Returns whether the window is bookable, the minimum-nights requirement (3), any blocked ranges inside the window, and the booking URL. Combines the Airbnb-synced calendar with stays booked directly; calendar lag is possible — always confirm on the booking page before committing.",
     inputSchema: {
       type: "object",
       properties: {

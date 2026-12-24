@@ -200,6 +200,7 @@ x-markdown-tokens: <number>
 - Blocked ranges are clipped to the requested window; `end` is exclusive (matches iCal).
 - Minimum stay is enforced (`minNights = 3`); sub-3-night windows return `available: false` with a reason.
 - The iCal feed comes from the `templia-availability-ics` Worker (service binding). Upstream caching is up to that Worker; our JSON response is sent with `max-age=300`.
+- Direct bookings (including checkouts in progress) and owner blocks from D1 are added as `Not available`, without guest details, so agents don't wait for Airbnb to import them. If D1 can't be read the API answers `502`; if migration `0004` isn't applied yet they are skipped.
 - If that Worker fails or returns something that isn't iCal, the API answers `502` rather than reporting the dates as open.
 
 ### `/api/tzolkin/journey`

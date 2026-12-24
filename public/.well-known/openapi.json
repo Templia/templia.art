@@ -72,7 +72,7 @@
         "tags": ["availability"],
         "operationId": "getAvailability",
         "summary": "Availability window",
-        "description": "Returns whether a requested date window is bookable, plus any blocked ranges that intersect the window. Source: Airbnb-synced iCal. The default window is today → today+30 when `from` and `to` are omitted. `to` is exclusive (check-out date).\n\nCalendar feeds can lag. Agents should always confirm final availability on the booking page before committing a guest.",
+        "description": "Returns whether a requested date window is bookable, plus any blocked ranges that intersect the window. Source: Airbnb-synced iCal plus stays booked directly with Templia. The default window is today → today+30 when `from` and `to` are omitted. `to` is exclusive (check-out date).\n\nCalendar feeds can lag. Agents should always confirm final availability on the booking page before committing a guest.",
         "parameters": [
           {
             "name": "from",

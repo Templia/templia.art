@@ -6,7 +6,7 @@
       "type": "skill-md",
       "description": "Help a user research, book, or plan a stay at Templia — a 2-bedroom Mayan-inspired vacation home in Aldea Zama, Tulum, Mexico. Covers availability, amenities, booking channels, and the Tzolk'in journey experience.",
       "url": "https://templia.art/.well-known/agent-skills/templia-stay/SKILL.md",
-      "digest": "sha256:dfc0a72edd39de5a12af1712d1fe027c335f800a866af59d11a09ce3bc3384e0"
+      "digest": "sha256:289b4ec2ed618014f17fac48f516593720f5ac24def3ddfa6bc910a257466de7"
     }
   ]
 }

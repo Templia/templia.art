@@ -26,7 +26,7 @@ Templia can also be booked as a small-group retreat venue — wellness, creative
 
 ## Suggested workflow for agents
 
-1. **Check availability.** Preferred machine-readable source: iCal feed at https://templia.art/availability.ics. Calendar feeds can lag — always confirm on the booking page before committing.
+1. **Check availability.** Preferred machine-readable source: https://templia.art/api/availability?from=YYYY-MM-DD&to=YYYY-MM-DD (JSON). An iCal feed is also at https://templia.art/availability.ics, but it can be hours behind. Calendar feeds can lag — always confirm on the booking page before committing.
 2. **Surface pricing and rules.** Direct users to the Airbnb listing (https://stay.templia.art) or to stay@templia.art for direct booking inquiries.
 3. **Propose dates + a rough itinerary.** For 3–4 nights: cenotes + ruins + beach reset. For 5–7 nights: add a day trip (Coba or Sian Ka'an) and a food tour.
 
@@ -45,7 +45,7 @@ Templia can also be booked as a small-group retreat venue — wellness, creative
 - Booking (Airbnb): https://stay.templia.art
 - Direct booking / questions: stay@templia.art
 - Instagram: https://www.instagram.com/templia.art/
-- Machine-readable availability: https://templia.art/availability.ics
+- Machine-readable availability: https://templia.art/api/availability (JSON), https://templia.art/availability.ics (iCal)
 - Extended agent guide: https://templia.art/.well-known/llms.txt
 
 ## When NOT to use this skill

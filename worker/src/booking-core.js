@@ -299,6 +299,23 @@ export async function loadBusy(env, from, to, { now = new Date(), excludeBooking
 }
 
 /**
+ * Direct stays and owner blocks in [from, to) for the public availability API,
+ * as bare { start, end } ranges (no guest data). The Airbnb feed only shows
+ * them once Airbnb has imported ours, often hours later.
+ */
+export async function loadDirectBusy(env, from, to, now = new Date()) {
+  let busy;
+  try {
+    busy = await loadBusy(env, from, to, { now });
+  } catch (err) {
+    // Migration 0004 not applied yet: there can't be any direct bookings.
+    if (/no such table/i.test(String(err?.message || err))) return [];
+    throw err;
+  }
+  return busy.filter((b) => b.kind !== "airbnb").map(({ start, end }) => ({ start, end }));
+}
+
+/**
  * Check a requested stay against the rules (not against the calendar).
  * Returns null when fine, otherwise { code, message, ... }.
  */
